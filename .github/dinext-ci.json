@@ -1,0 +1,8 @@
+{
+  "app": "dinext_portal",
+  "package_dir": "dinext_portal",
+  "mode": "frappe-app",
+  "gitflow": true,
+  "frontend_tests": false,
+  "skip_test_records": true
+}

@@ -1,0 +1,35 @@
+from unittest.mock import patch
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+
+from dinext_portal import install
+
+
+class TestPortalInstallation(FrappeTestCase):
+	def test_existing_job_keeps_identity_and_user_settings(self):
+		job = install.JOBS[0]
+		row = frappe._dict(name=job, method=install.LEGACY + job)
+		with patch.object(frappe, "get_all", return_value=[row]), patch.object(frappe.db, "set_value") as update:
+			install._move_method("Scheduled Job Type", "method", job)
+			update.assert_called_once_with("Scheduled Job Type", job, {"method": install.CURRENT + job}, update_modified=False)
+			row.method = install.CURRENT + job
+			install._move_method("Scheduled Job Type", "method", job)
+			self.assertEqual(update.call_count, 1)
+
+	def test_conflicting_registrations_block_adoption(self):
+		with patch.object(frappe, "get_all", return_value=[{}, {}]), self.assertRaises(frappe.ValidationError):
+			install._move_method("Scheduled Job Type", "method", install.JOBS[0])
+
+	def test_existing_portal_does_not_seed_publications(self):
+		with (
+			patch.dict(frappe.flags, {"dinext_adopting_portal": True}),
+			patch.object(frappe.db, "exists", return_value=True),
+			patch.object(frappe.db, "set_value"),
+			patch("dinext_portal.portal.legacy_module.execute"),
+			patch("dinext_portal.portal.welcome_article.install") as article,
+			patch("dinext_portal.portal.publication_catalog.install") as catalog,
+		):
+			install.after_install()
+		article.assert_not_called()
+		catalog.assert_not_called()
