@@ -7,7 +7,8 @@ from frappe.contacts.doctype.contact.contact import get_contact_name
 from frappe.sessions import clear_sessions
 from frappe.utils import add_days, getdate
 
-from dinext_portal.portal import announcements, search_settings
+from dinext_common.desk_search import search_settings
+from dinext_portal.portal import announcements
 
 FIXTURE = "dinext:portal-desk-ui"
 ROLE_PREFIX = "Portal Bulletin Reader "

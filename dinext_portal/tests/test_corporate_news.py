@@ -13,13 +13,11 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import cint, global_search, now_datetime
 from PIL import Image
 
+from dinext_common.desk_search import desk_search, native_search, search_settings
 from dinext_portal.portal import (
 	announcements,
 	delivery,
-	desk_search,
-	native_search,
 	news,
-	search_settings,
 	welcome_article,
 )
 from dinext_common.workflow_approval import api, engine

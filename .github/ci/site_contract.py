@@ -30,6 +30,14 @@ def inspect(phase, snapshot):
         )
         assert len(jobs) == 1 and jobs[0].method == f"{owner}.portal.{suffix}", jobs
         records[suffix] = [jobs[0].name, jobs[0].stopped]
+    if phase in ("legacy", "upgrade"):
+        from dinext_common.dinext_dashboard import layouts
+
+        if legacy:
+            layouts.write("My Cabinet", "Administrator", {"cabinet-balance": {"y": 12}})
+            frappe.db.commit()
+        layout = layouts.get_layout("My Cabinet", "Administrator")
+        records["layout"] = [layout.name, layout.definition]
     if legacy:
         snapshot.write_text(json.dumps(records))
     elif phase == "upgrade":

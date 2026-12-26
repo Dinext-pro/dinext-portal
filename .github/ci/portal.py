@@ -29,6 +29,13 @@ def verify_site(bench, phase):
     )
 
 
+def finish_fixture_jobs(bench):
+    # A Role Profile fixture queues update_all_users and holds a document
+    # lock until that action completes. Each CI runner has a private Redis.
+    verify_disposable_environment()
+    bench.run("bench", "worker", "--queue", "default", "--burst")
+
+
 def adopt(bench, order):
     # Only the original Common checkout owns the module during legacy installation.
     apps = bench.path / "sites/apps.txt"
@@ -36,6 +43,7 @@ def adopt(bench, order):
     apps.write_text("".join(line for line in original.splitlines(keepends=True) if line.strip() != APP))
     bench.install([name for name in order if name != APP])
     bench.site("migrate")
+    finish_fixture_jobs(bench)
     verify_site(bench, "legacy")
     checkout = bench.path / "apps" / COMMON
     bench.run("git", "fetch", "--depth=1", CATALOG[COMMON]["repository"], os.environ["COMMON_SHA"], cwd=checkout)
@@ -44,6 +52,7 @@ def adopt(bench, order):
     bench.site("clear-cache")
     bench.site("install-app", APP, "--force")
     bench.site("migrate")
+    finish_fixture_jobs(bench)
 
 
 def main(phase):
@@ -67,6 +76,8 @@ def main(phase):
     else:
         bench.install(order)
     bench.finish_setup()
+    if phase == "upgrade":
+        finish_fixture_jobs(bench)
     verify_site(bench, phase)
     if phase == "minimal":
         return
