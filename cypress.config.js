@@ -57,6 +57,11 @@ module.exports = {
 				myCompanyResetSharedLayout: (run) => runFixture("reset_shared_layout", "my_company_ui", 180000, [run]),
 				myCompanyHideAnniversaries: (run) => runFixture("hide_anniversaries", "my_company_ui", 180000, [run]),
 			});
+			return config;
 		},
+		baseUrl: "http://localhost:8000",
+		specPattern: "cypress/integration/**/*.js",
+		supportFile: "cypress/support/e2e.js",
+		testIsolation: true,
 	},
 };
