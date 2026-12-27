@@ -26,6 +26,9 @@ def inspect(phase, snapshot):
         doctype: sorted(frappe.get_all(doctype, pluck="name"))
         for doctype in ("Corporate News", "Corporate News Category", "Publication Kind")
     }
+    cards = frappe.get_all("Number Card", filters={"module": "Dinext Portal"}, fields=["name", "method"])
+    assert len(cards) == 3 and all(row.method.startswith(f"{owner}.portal.attendance.") for row in cards)
+    records["cards"] = sorted(row.name for row in cards)
     records["other_apps"] = [app for app in apps if app != "dinext_portal"]
     for suffix in ("delivery.dispatch_due", "leave.reconcile_pending"):
         jobs = frappe.get_all(

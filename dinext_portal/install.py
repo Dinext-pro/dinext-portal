@@ -79,11 +79,25 @@ def after_sync():
 	frappe.flags.pop("dinext_adopting_portal", None)
 
 
+def _move_card_methods():
+	"""A saved Number Card can outlive a standard JSON import with the same timestamp."""
+	for card in frappe.get_all(
+		"Number Card", filters={"type": "Custom", "method": ("like", LEGACY + "%")}, fields=["name", "method"]
+	):
+		if not card.method.startswith(LEGACY):
+			continue
+		target = CURRENT + card.method.removeprefix(LEGACY)
+		if frappe.override_whitelisted_method(card.method) == target:
+			frappe.db.set_value("Number Card", card.name, "method", target, update_modified=False)
+			frappe.clear_document_cache("Number Card", card.name)
+
+
 def provision():
 	"""Create missing Desk records without overwriting shared or personal choices."""
 	from dinext_common.dinext_dashboard.registry import provision as provision_workspaces
 	from dinext_portal.portal import attendance, company_workspace, news_setup
 
+	_move_card_methods()
 	company_workspace.prepare_workspace()
 	news_setup.ensure_defaults()
 	provision_workspaces()
