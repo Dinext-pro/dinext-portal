@@ -231,6 +231,8 @@ Missing collection data does not mean zero readers.
 
 ### Corporate News in Desk
 
+When a reader is mentioned in an article discussion, Portal localizes the notification subject for that reader and passes the original comment to Frappe. Email delivery follows the recipient's notification preferences.
+
 The **Dinext Portal** module includes Corporate News, categories, publication
 ratings, urgent announcement settings and the delayed delivery queue. To manage
 search languages and providers, open **Global Search Settings → Fuzzy Search
