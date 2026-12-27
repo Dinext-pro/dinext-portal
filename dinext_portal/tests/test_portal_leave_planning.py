@@ -378,10 +378,13 @@ class TestSiteLeavePlanning(FrappeTestCase):
 			patch.object(leave.service, "workflow_records", return_value=[managed, legacy]),
 			patch.object(leave.service, "read_contexts", return_value=(True, contexts)),
 			patch("dinext_common.workflow_approval.scenarios.read.load_documents", return_value=documents),
-			patch.object(frappe, "get_all", side_effect=lambda *a, **k: [] if "name" in a[1] else list(documents)),
+			patch.object(frappe, "get_all", side_effect=[list(documents), []]) as requests,
 			patch("dinext_common.workflow_approval.engine.reconcile_source") as reconcile,
 		):
-			leave.reconcile_pending()
+			leave.reconcile_pending(company="C")
+			filters = [call.kwargs["filters"] for call in requests.call_args_list]
+			scope = {"company": "C", "status": "Open", "docstatus": 0}
+			self.assertEqual(filters, [scope, {**scope, "name": [">", "Other"]}])
 			reconcile.assert_called_once_with(documents["L"], apply_automatic=False, preserve_stored_state=True)
 
 	def test_timeline_uses_actual_states_and_one_current_style_lookup(self):

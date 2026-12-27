@@ -236,7 +236,7 @@ def reconcile_pending(*, company=None):
 	filters = {"docstatus": 0, "status": "Open"}
 	if company:
 		filters["company"] = company
-	while names := frappe.get_all(DOCTYPE, filters, pluck="name", order_by="name", limit=200):
+	while names := frappe.get_all(DOCTYPE, filters=filters, pluck="name", order_by="name", limit_page_length=200):
 		documents = load_documents(DOCTYPE, names)
 		_, contexts = service.read_contexts(DOCTYPE, documents)
 		for name, context in contexts.items():
@@ -246,4 +246,4 @@ def reconcile_pending(*, company=None):
 			state = context["context"]["state"]
 			if not state or any(row.state == state and row.condition for row in workflow.transitions):
 				reconcile_source(documents[name], apply_automatic=False, preserve_stored_state=bool(state))
-		filters["name"] = [">", names[-1]]
+		filters = {**filters, "name": [">", names[-1]]}
