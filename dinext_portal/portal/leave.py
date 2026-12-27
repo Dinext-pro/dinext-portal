@@ -60,7 +60,7 @@ def has_planning_history(doc):
 
 def selects_planning(values):
 	"""Check routing for a prospective application from a legacy calendar period."""
-	if not service.is_ready():
+	if not values.get("company") or not service.is_ready():
 		return False
 	sample = frappe._dict(values, doctype=DOCTYPE, status="Open", docstatus=0)
 	return supports_planning(service.select_workflow(sample))
@@ -228,7 +228,7 @@ def refresh_notice_period(doc, method=None):
 
 def reconcile_pending(*, company=None):
 	"""Let Dinext recheck configured conditions even when no one saves the request."""
-	from dinext_common.workflow_approval.engine import reconcile_source
+	from dinext_common.workflow_approval.engine import NoEligibleApproversError, reconcile_source
 	from dinext_common.workflow_approval.scenarios.read import load_documents
 
 	if not service.supports_doctype(DOCTYPE) or not any(map(supports_planning, service.workflow_records(DOCTYPE))):
@@ -244,6 +244,12 @@ def reconcile_pending(*, company=None):
 			if not supports_planning(workflow):
 				continue
 			state = context["context"]["state"]
-			if not state or any(row.state == state and row.condition for row in workflow.transitions):
-				reconcile_source(documents[name], apply_automatic=False, preserve_stored_state=bool(state))
+			if not state or not any(row.state == state and row.condition for row in workflow.transitions):
+				continue
+			frappe.db.savepoint("reconcile_leave_request")
+			try:
+				reconcile_source(documents[name], apply_automatic=False, preserve_stored_state=True)
+			except NoEligibleApproversError as exc:
+				frappe.db.rollback(save_point="reconcile_leave_request")
+				frappe.logger().warning("%s", exc)
 		filters = {**filters, "name": [">", names[-1]]}

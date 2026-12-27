@@ -387,6 +387,32 @@ class TestSiteLeavePlanning(FrappeTestCase):
 			self.assertEqual(filters, [scope, {**scope, "name": [">", "Other"]}])
 			reconcile.assert_called_once_with(documents["L"], apply_automatic=False, preserve_stored_state=True)
 
+	def test_reconciliation_continues_when_one_request_has_no_approver(self):
+		from dinext_common.workflow_approval.engine import NoEligibleApproversError
+
+		wf = workflow(transitions=({"state": "Waiting", "condition": "doc.from_date"},))
+		docs = {"Missing approver": {}, "Ready": {}}
+		contexts = {name: {"workflow": wf, "context": {"state": "Waiting"}} for name in docs}
+		missing = NoEligibleApproversError({
+			"doctype": leave.DOCTYPE, "name": "Missing approver", "workflow": wf.name,
+			"state": "Waiting", "transitions": [],
+		})
+		with (
+			patch.object(leave.service, "supports_doctype", return_value=True),
+			patch.object(leave.service, "workflow_records", return_value=[wf]),
+			patch.object(leave.service, "read_contexts", return_value=(True, contexts)),
+			patch("dinext_common.workflow_approval.scenarios.read.load_documents", return_value=docs),
+			patch.object(frappe, "get_all", side_effect=[list(docs), []]),
+			patch.object(frappe.db, "savepoint"),
+			patch.object(frappe.db, "rollback") as rollback,
+			patch.object(frappe, "logger"),
+			patch("dinext_common.workflow_approval.engine.reconcile_source",
+				side_effect=[missing, None]) as reconcile,
+		):
+			leave.reconcile_pending()
+			rollback.assert_called_once_with(save_point="reconcile_leave_request")
+			self.assertEqual(reconcile.call_count, 2)
+
 	def test_timeline_uses_actual_states_and_one_current_style_lookup(self):
 		options = frappe._dict(filters={}, types=[], phase_states=set(), states={"Open"})
 		wf = workflow(field="custom_phase", transitions=({
