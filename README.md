@@ -11,9 +11,9 @@
 <p align="center">Employee and team workspaces, corporate news and the organization chart in Dinext.</p>
 
 <p align="center">
-  <img src="docs/assets/readme/overview.png" alt="Dinext platform overview." width="960">
+  <img src="https://dinext-screenshots.ikhmel.chatgpt.site/originals/portal-analytics-en-light-65ccdd1211.png" alt="Dinext Portal analytics" width="960">
 </p>
-<p align="center"><sub>Dinext platform overview.</sub></p>
+<p align="center"><sub>Dinext Portal analytics</sub></p>
 
 <p align="center">
   <a href="https://dinext.pro">Website</a> · <a href="https://docs.dinext.ru">Documentation</a>

@@ -11,9 +11,9 @@
 <p align="center">Кабинеты сотрудников и руководителей, корпоративные новости и оргструктура в Dinext.</p>
 
 <p align="center">
-  <img src="docs/assets/readme/overview.png" alt="Обзор платформы Dinext." width="960">
+  <img src="https://dinext-screenshots.ikhmel.chatgpt.site/originals/portal-analytics-ru-light-9f08780227.png" alt="Аналитика корпоративного портала Dinext" width="960">
 </p>
-<p align="center"><sub>Обзор платформы Dinext.</sub></p>
+<p align="center"><sub>Аналитика корпоративного портала Dinext</sub></p>
 
 <p align="center">
   <a href="https://dinext.ru">Сайт</a> · <a href="https://docs.dinext.ru">Документация</a>
