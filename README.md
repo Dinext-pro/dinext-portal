@@ -37,6 +37,8 @@ bench build --apps dinext_common,dinext_portal
 bench --site example.local clear-cache
 ```
 
+On first installation, Frappe places Portal immediately after Common in the hook resolution order so existing Desk extensions keep their priority. Administrators can change the order in Installed Applications. Later migrations preserve that choice.
+
 ## Upgrade from the portal in Common
 
 Complete migrations on the previous Common version. Record the app revisions, scheduler state, module owner and counts of articles, ratings, leave requests and layouts. Run `bench --site example.local backup --with-files`. Enable maintenance mode, pause scheduling and drain the queues. Coordinate all sites that share the bench and use the old module.

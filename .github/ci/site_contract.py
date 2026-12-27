@@ -14,6 +14,9 @@ def inspect(phase, snapshot):
     owner = "dinext_common" if legacy else "dinext_portal"
     assert frappe.db.get_value("Module Def", "Dinext Portal", "app_name") == owner
     assert ("dinext_portal" in frappe.get_installed_apps()) != legacy
+    apps = frappe.get_installed_apps()
+    if not legacy:
+        assert apps.index("dinext_portal") == apps.index("dinext_common") + 1
     if phase == "minimal":
         assert not set(frappe.get_installed_apps()).intersection({"hrms", "helpdesk"})
     for name in WORKSPACES:
@@ -23,6 +26,7 @@ def inspect(phase, snapshot):
         doctype: sorted(frappe.get_all(doctype, pluck="name"))
         for doctype in ("Corporate News", "Corporate News Category", "Publication Kind")
     }
+    records["other_apps"] = [app for app in apps if app != "dinext_portal"]
     for suffix in ("delivery.dispatch_due", "leave.reconcile_pending"):
         jobs = frappe.get_all(
             "Scheduled Job Type", filters={"method": ["like", f"%.portal.{suffix}"]},

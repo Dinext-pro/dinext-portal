@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  COMMON_SHA: c683d55fb7d791edb5ca60badacd340d7eb077a5
+  COMMON_SHA: 7d458a4b91a0190b4cea131e82c4521b471cb381
 concurrency:
   group: portal-validation-${{ github.ref }}
   cancel-in-progress: true

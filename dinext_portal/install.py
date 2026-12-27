@@ -24,6 +24,7 @@ def before_install():
 	if owner and (owner.custom or owner.app_name not in ("dinext_common", APP)):
 		frappe.throw(_("The Dinext Portal module belongs to another application."))
 	frappe.flags.dinext_adopting_portal = bool(owner)
+	frappe.flags.dinext_position_portal = not owner or owner.app_name == "dinext_common"
 	if owner:
 		# Frappe names jobs after the last two segments. Renaming methods in place
 		# keeps the original stop flag, execution timestamp and linked job logs.
@@ -60,7 +61,20 @@ def after_install():
 		welcome_article.install()
 
 
+def _position_after_common():
+	"""Keep the original priority of Desk handlers supplied by later applications."""
+	from frappe.core.doctype.installed_applications.installed_applications import update_installed_apps_order
+
+	apps = frappe.get_installed_apps()
+	order = [app for app in apps if app != APP]
+	order.insert(order.index("dinext_common") + 1, APP)
+	if order != apps:
+		update_installed_apps_order(order)
+
+
 def after_sync():
+	if frappe.flags.pop("dinext_position_portal", False):
+		_position_after_common()
 	provision()
 	frappe.flags.pop("dinext_adopting_portal", None)
 
