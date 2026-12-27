@@ -99,6 +99,11 @@ def application_fields():
 
 def decorate(rows):
 	"""Make state and label available without exposing unrelated source fields."""
+	for row in rows:
+		# The query only selects approved and open requests. Use the native
+		# document status if the role has no read access to HRMS's status field.
+		if not row.get("status"):
+			row.status = "Approved" if cint(row.docstatus) == 1 else "Open"
 	catalog = workflow_catalog()
 	if not catalog:
 		for row in rows:
@@ -197,7 +202,9 @@ def _visible_events(names, filters, states):
 	if not names:
 		return {}
 	rows = frappe.get_list(
-		leave.DOCTYPE, filters=[row[:4] for row in filters] + [["name", "in", list(names)]],
+		leave.DOCTYPE, filters=[row[:4] for row in filters] + [
+			["name", "in", list(names)], ["status", "in", list(NATIVE_STATUSES)],
+		],
 		fields=application_fields(), limit_page_length=0,
 	)
 	decorate(rows)
