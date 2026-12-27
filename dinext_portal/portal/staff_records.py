@@ -247,6 +247,11 @@ def calendar_events(start, end, user=None, for_reminder=False, filters=None):
 
 	conditions = frappe.parse_json(filters) if isinstance(filters, str) else filters
 	if _installed("Event"):
+		# Desk requests today's events even for users without Event access.
+		# Adding the staff filter would turn this into a restricted list query.
+		if not conditions and not user and not for_reminder and not frappe.has_permission("Event", "read"):
+			return []
+
 		if isinstance(conditions, dict):
 			conditions = [[field, "=", value] if not isinstance(value, (list, tuple))
 						  else [field, *value] for field, value in conditions.items()]
