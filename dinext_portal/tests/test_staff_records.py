@@ -200,3 +200,35 @@ class TestStandardStaffRecords(TestCase):
 			{call.args[0]["user"] for call in fake.get_doc.call_args_list},
 			{"employee@fixture.invalid", "upper-manager"},
 		)
+
+
+@patch.object(staff, "_installed", return_value=True)
+class TestDeskEvents(TestCase):
+	def test_notifications_without_event_read_access(self, _installed):
+		with (
+			patch.object(frappe, "has_permission", return_value=False) as allowed,
+			patch("frappe.desk.doctype.event.event.get_events", side_effect=frappe.PermissionError) as events,
+		):
+			self.assertEqual(staff.calendar_events("2026-01-10", "2026-01-10"), [])
+			allowed.assert_called_once_with("Event", "read")
+			events.assert_not_called()
+
+	def test_reader_excludes_staff_events(self, _installed):
+		with (
+			patch.object(frappe, "has_permission", return_value=True),
+			patch("frappe.desk.doctype.event.event.get_events", return_value=[]) as events,
+		):
+			staff.calendar_events("2026-01-10", "2026-01-10")
+			events.assert_called_once_with(
+				"2026-01-10", "2026-01-10", None, False, [["Event", staff.KIND, "is", "not set"]]
+			)
+
+	def test_explicit_queries_keep_native_permission_checks(self, _installed):
+		for request in ({"user": "other@example.invalid"}, {"filters": {"status": "Open"}}, {"for_reminder": True}):
+			with (
+				self.subTest(request=request),
+				patch.object(frappe, "has_permission", return_value=False),
+				patch("frappe.desk.doctype.event.event.get_events", side_effect=frappe.PermissionError),
+				self.assertRaises(frappe.PermissionError),
+			):
+				staff.calendar_events("2026-01-10", "2026-01-10", **request)
