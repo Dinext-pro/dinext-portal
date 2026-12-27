@@ -369,6 +369,12 @@ def cleanup(run):
 	for doctype, name in reversed(created):
 		if doctype == "Role":
 			continue
+		if doctype == "User":
+			# Direct User deletion leaves child roles that break later Role fixture imports.
+			organization_chart_ui.delete_fixture_records([(doctype, name)])
+			if frappe.db.exists("Has Role", {"parenttype": doctype, "parent": name}):
+				raise RuntimeError("The test editor still has role assignments after cleanup")
+			continue
 		if doctype == "File":
 			frappe.delete_doc(doctype, name, ignore_permissions=True)
 			continue
