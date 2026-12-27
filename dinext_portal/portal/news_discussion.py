@@ -187,8 +187,6 @@ class NewsDiscussionComment(Comment):
 			return super().after_insert()
 		if self.comment_type != "Comment":
 			return
-		from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
-
 		recipients = []
 		for recipient in set(extract_mentions(self.content or "")):
 			if not _can_read_article(self.reference_name, recipient):
@@ -196,19 +194,21 @@ class NewsDiscussionComment(Comment):
 			visibility = _CommentVisibility(news.ARTICLE, self.reference_name, recipient, [])
 			if visibility.allows(self.name) and frappe.db.get_value("User", recipient, "allowed_in_mentions"):
 				recipients.append(recipient)
-		if recipients:
-			enqueue_create_notification(
-				recipients,
-				{
+		if recipients and not frappe.flags.in_install:
+			frappe.enqueue(
+				deliver_news_mentions,
+				recipients=recipients,
+				notification={
 					"type": "Mention",
 					"document_type": news.ARTICLE,
 					"document_name": self.reference_name,
 					"source_doctype": "Comment",
 					"source_name": self.name,
 					"from_user": self.owner,
-					"subject": _("You were mentioned in a news discussion."),
 					"email_content": self.content,
 				},
+				now=frappe.flags.in_test,
+				enqueue_after_commit=not frappe.flags.in_test,
 			)
 		self.notify_change("add")
 
@@ -223,6 +223,17 @@ class NewsDiscussionComment(Comment):
 				docname=self.reference_name,
 				after_commit=True,
 			)
+
+
+def deliver_news_mentions(recipients, notification):
+	from frappe.desk.doctype.notification_log.notification_log import make_notification_logs
+
+	from dinext_common.email_localization import email_language
+
+	for recipient in recipients:
+		with email_language(recipient) as translate:
+			doc = frappe._dict(notification, subject=translate("You were mentioned in a news discussion."))
+			make_notification_logs(doc, [recipient])
 
 
 def validate_mention_delivery(doc, method=None):
