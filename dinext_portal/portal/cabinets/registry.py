@@ -78,8 +78,8 @@ def page(icon, role, widgets, *, catalog_defaults):
 
 
 def provider():
-	from dinext_portal.portal import chart_levels, leave
-	from dinext_portal.portal.cabinets.data import current_employee
+	from dinext_portal.portal import chart_levels
+	from dinext_portal.portal.cabinets.absences import states_for_selector
 	from dinext_portal.portal.employee_events import widget_types
 
 	year = field("year", "Year", "Int")
@@ -93,14 +93,12 @@ def provider():
 			link_multiselect("priorities", "Priorities", "HD Ticket", "priority"),
 		]
 	calendar = field("calendar_view", "Saved Calendar", "Link", options="Calendar View")
-	person = current_employee(frappe.session.user)
-	config = leave.policy(person.company) if person else None
-	states = config.states if config else ["Approved", "Open"]
+	states = states_for_selector()
 	absence_fields = [
 		link_multiselect("leave_types", "Absence Types", "Leave Application", "leave_type", legacy_option="leave_type"),
 		field("leave_states", "Leave Application Statuses", "MultiSelectList",
 			options=[{"value": name, "label": _(name)} for name in states],
-			description=_("Leave blank to show agreed plans, submitted requests and approved leave.")),
+			description=_("Leave blank to use the shared widget settings.")),
 		{**calendar, "description": _("Leave blank to open the default calendar.")},
 	]
 	energy_options = json.dumps({"weeks": 4})
@@ -194,7 +192,7 @@ def provider():
 				"team_leave",
 				year,
 				select("range", "Period", (("year", "Year"), ("weeks", "Four Weeks"))),
-				None if config else field("plan_source", "Leave Plan DocType", "Link", options="DocType"),
+				field("plan_source", "Leave Plan DocType", "Link", options="DocType"),
 				*absence_fields,
 			),
 			"portal_approvals": insight(

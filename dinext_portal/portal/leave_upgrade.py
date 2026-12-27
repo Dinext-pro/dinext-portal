@@ -7,8 +7,16 @@ import frappe
 from dinext_portal.portal import leave, leave_setup
 from dinext_common.workflow_approval.lifecycle import is_engine_enabled
 
-# Names belong to the original installer only. The live profile uses state row identities.
+# Compatibility for sites that still have the original Common configuration.
+LEGACY_KEY = "dinext_leave_planning"
 _OLD_FINAL = ("Planned Leave Pending Approval", "Unplanned Leave Pending Approval")
+
+
+def legacy_profiles(*, for_update=False):
+	raw = frappe.db.get_value(
+		"DefaultValue", {"parent": "__global", "defkey": LEGACY_KEY}, "defvalue", for_update=for_update,
+	)
+	return frappe.parse_json(raw or "{}")
 
 
 def _remove_cutoff(condition, start):
@@ -127,23 +135,20 @@ def _update_filters():
 				frappe.db.set_value(dt, record.name, "definition", json.dumps(definition, ensure_ascii=False))
 
 
-def enroll_open(company, profiles, *, combined=False):
+def enroll_open(company, workflow, final, *, combined=False, exclude=()):
 	"""Keep running processes and use the normal engine to prepare missing assignments."""
 	from dinext_common.workflow_approval import engine
 	from dinext_common.workflow_approval.scenarios import service
 
-	profile = profiles[company]
-	workflow = frappe.get_cached_doc("Workflow", profile["workflow"])
 	if not workflow.is_active or not is_engine_enabled():
 		return
 	field = workflow.workflow_state_field
-	states = {row.name: row.state for row in workflow.states}
-	final = states.get(profile.get("final"))
+	states = {row.state for row in workflow.states}
 	filters = {"status": "Open", "docstatus": 0}
-	if company != leave.SITE:
+	if company:
 		filters["company"] = company
-	elif exclusions := [key for key in profiles if key]:
-		filters["company"] = ["not in", exclusions]
+	elif exclude:
+		filters["company"] = ["not in", list(exclude)]
 
 	for name in frappe.get_all(leave.DOCTYPE, filters=filters, pluck="name", order_by="name"):
 		doc = frappe.get_doc(leave.DOCTYPE, name, for_update=True)
@@ -177,7 +182,7 @@ def enroll_open(company, profiles, *, combined=False):
 				stage = final
 			try:
 				engine.reconcile_source(
-					doc, apply_automatic=False, preserve_stored_state=stage in states.values(),
+					doc, apply_automatic=False, preserve_stored_state=stage in states,
 				)
 			except engine.NoEligibleApproversError as exc:
 				# Leave the process prepared until HR fills in the missing assignment.
@@ -187,13 +192,15 @@ def enroll_open(company, profiles, *, combined=False):
 
 
 def execute():
-	profiles = leave.profiles(for_update=True)
+	profiles = legacy_profiles(for_update=True)
 	if not profiles or "hrms" not in frappe.get_installed_apps():
 		return
 	combined = {company: upgrade_profile(profile) for company, profile in profiles.items()}
-	frappe.db.set_global(leave.CONFIG, frappe.as_json(profiles))
+	frappe.db.set_global(LEGACY_KEY, frappe.as_json(profiles))
 	if any(combined.values()):
 		_update_filters()
-	for company in profiles:
-		enroll_open(company, profiles, combined=combined[company])
+	for company, profile in profiles.items():
+		workflow = frappe.get_cached_doc("Workflow", profile["workflow"])
+		final = next((row.state for row in workflow.states if row.name == profile.get("final")), None)
+		enroll_open(company, workflow, final, combined=combined[company], exclude=[key for key in profiles if key])
 	frappe.clear_cache(doctype=leave.DOCTYPE)

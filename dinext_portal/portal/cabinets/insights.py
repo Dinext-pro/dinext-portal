@@ -142,12 +142,11 @@ def decisions(workspace, options):
 		{"leave_approver": frappe.session.user, "status": "Open", "docstatus": 0},
 		order_by="creation asc",
 	)
-	# A planned absence awaiting the employee is not a decision for the manager.
-	profiles = leave.profiles()
+	# Only use the HRMS fallback for requests outside the Portal Workflow integration.
 	assigned = {t.reference_name for t in tasks if t.reference_doctype == leave.DOCTYPE}
-	leaves = [
-		row for row in leaves if row.name in assigned or not leave.profile_for(row.company, profiles)
-	]
+	outside_queue = [row.name for row in leaves if row.name not in assigned]
+	managed = leave.planning_requests(outside_queue)
+	leaves = [row for row in leaves if row.name not in managed]
 	rows = unique_decisions(tasks, leaves, now_datetime(), get_system_timezone())
 	items = rows[: data.item_limit(options, 3)]
 	photos = data.employee_photos(tuple(sorted({row["employee"] for row in items if row.get("employee")})))

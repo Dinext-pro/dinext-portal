@@ -98,7 +98,6 @@ Select valid absence types and statuses.,Select valid absence types and statuses
 Leave Balances,Leave Balances
 Absence Types,Absence Types
 Leave Application Statuses,Leave Application Statuses
-"Leave blank to show agreed plans, submitted requests and approved leave.","Leave blank to show agreed plans, submitted requests and approved leave."
 Awaiting Approval,Awaiting Approval
 Leave Stage,Leave Stage
 Leave History,Leave History
@@ -112,3 +111,7 @@ Choose a selection order before the site leave workflow.,Choose a selection orde
 Complete open leave requests before changing their workflow.,Complete open leave requests before changing their workflow.
 Leave Planning,Leave Planning
 Confirm Leave,Confirm Leave
+Leave blank to use the shared widget settings.,Leave blank to use the shared widget settings.
+The workflow name is already in use.,The workflow name is already in use.
+Select the Leave Applicant source in workflow {0} before migrating leave planning.,Select the Leave Applicant source in workflow {0} before migrating leave planning.
+Restore the leave reminder for workflow {0} before migrating leave planning.,Restore the leave reminder for workflow {0} before migrating leave planning.

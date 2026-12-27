@@ -1,50 +1,80 @@
-"""Leave policy adapters for the portal. Dinext Workflow owns all transitions."""
+"""Adapt native leave applications to the already selected Dinext Workflow."""
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, getdate
+from frappe.utils import cint
+
+from dinext_common.workflow_approval.lifecycle import is_engine_enabled
+from dinext_common.workflow_approval.scenarios import service
 
 DOCTYPE = "Leave Application"
-CONFIG = "dinext_leave_planning"
-# Company names are non-empty. Store the optional site default alongside explicit profiles.
-SITE = ""
 APPLICANT = "Leave Applicant"
+APPROVER_FIELD = "leave_approver"
 
 
-def profiles(*, for_update=False):
-	# A concurrent request can repopulate the global defaults cache before the
-	# setup transaction commits. Routing and write guards require the same snapshot.
-	value = frappe.db.get_value(
-		"DefaultValue", {"parent": "__global", "defkey": CONFIG}, "defvalue", for_update=for_update,
+def is_applicant_source(transition):
+	return (
+		transition.get("custom_approver_source") == "Registered Source"
+		and transition.get("custom_approver_provider") == APPLICANT
 	)
-	return frappe.parse_json(value or "{}")
 
 
-def profile_for(company, configured):
-	"""Resolve the same scope for forms, queues, the legacy archive and scheduled work."""
-	if not company:
-		return None
-	return configured.get(company) or configured.get(SITE)
+def supports_planning(workflow):
+	return bool(workflow and any(is_applicant_source(row) for row in workflow.transitions))
 
 
-def policy(company):
-	return _policy(profile_for(company, profiles()))
+def workflow_for(doc):
+	"""Respect both current routing and the Workflow pinned to a running request."""
+	context = service.workflow_context(doc)
+	if context and supports_planning(context[1]):
+		return context[1]
 
 
-def _policy(config):
-	if not config:
-		return None
-	workflow = frappe.get_cached_doc("Workflow", config["workflow"])
-	states = {row.name: row.state for row in workflow.states}
-	return frappe._dict(
-		workflow=workflow.name, field=workflow.workflow_state_field,
-		reminder=config["reminder"], pending=states.get(config["pending"]),
-		states=[
-			row.state for row in workflow.states
-			if row.update_field != "status" or row.update_value != "Cancelled"
-		],
-		status_updates={row.state: row.update_value for row in workflow.states if row.update_field == "status"},
-		**{key: [states[k] for k in config[key] if k in states] for key in ("editable", "decisions", "visible")},
+def request_workflows(names):
+	"""Read Workflow context for a batch of already authorized application names."""
+	from dinext_common.workflow_approval.scenarios.read import load_documents
+
+	if not names or not service.supports_doctype(DOCTYPE):
+		return {}
+	documents = load_documents(DOCTYPE, names)
+	_, contexts = service.read_contexts(DOCTYPE, documents)
+	return {name: result["workflow"] for name, result in contexts.items() if result["workflow"]}
+
+
+def planning_requests(names):
+	return {name for name, workflow in request_workflows(names).items() if supports_planning(workflow)}
+
+
+def has_planning_history(doc):
+	"""Completed applications may no longer match any active Workflow."""
+	if not doc.get("creation") or not doc.get("name") or not service.is_ready():
+		return False
+	context = service.source_key(doc)
+	last = frappe.db.get_value("Workflow Document Context", context, "last_process")
+	if last:
+		workflow = frappe.db.get_value("Workflow Process", {"name": last, "source_key": context}, "workflow")
+		if workflow and frappe.db.exists("Workflow", workflow):
+			return supports_planning(frappe.get_cached_doc("Workflow", workflow))
+	return False
+
+
+def selects_planning(values):
+	"""Check routing for a prospective application from a legacy calendar period."""
+	if not values.get("company") or not service.is_ready():
+		return False
+	sample = frappe._dict(values, doctype=DOCTYPE, status="Open", docstatus=0)
+	return supports_planning(service.select_workflow(sample))
+
+
+def state_row(workflow, state):
+	return next((row for row in workflow.states if row.state == state), None)
+
+
+def needs_approver(workflow, state):
+	return any(
+		row.state == state and row.custom_approver_source == "User Field"
+		and row.custom_approver_field == APPROVER_FIELD
+		for row in workflow.transitions
 	)
 
 
@@ -56,43 +86,56 @@ def resolve_applicant(doc, transition, provider, *, for_update=False):
 
 def recheck_applicant(transition):
 	"""Optional applicant actions must not block an eligible manager's decision."""
-	return transition.get("custom_approver_provider") == APPLICANT
+	return is_applicant_source(transition)
 
 
 def load_applicant_approver(doc, method=None):
 	"""Supply HRMS's required form link without assigning a draft to the manager."""
 	if doc.leave_approver or doc.status != "Open" or doc.owner != frappe.session.user or not doc.name:
 		return
-	config = policy(doc.company)
-	if not config or doc.get(config.field) not in config.states:
+	if not workflow_for(doc):
 		return
-	# Desk runs the mandatory-field check before calling Workflow, including after
-	# a save. Only project the assigned approver onto this applicant's form.
+	# The Desk mandatory-field check runs before an applicant casts a Workflow vote.
 	approver = frappe.db.get_value("Employee", {
 		"name": doc.employee, "company": doc.company, "user_id": doc.owner, "status": "Active",
-	}, "leave_approver")
+	}, APPROVER_FIELD)
 	if approver:
 		doc.leave_approver = approver
 		doc.leave_approver_name = frappe.get_cached_value("User", approver, "full_name")
 
 
 def validate(doc, method=None):
-	"""Protect the requester and accounting fields, including direct form/API writes."""
+	"""Apply HRMS's applicant and accounting constraints to the selected Workflow."""
 	from dinext_common.workflow_approval.scenarios.compat import is_authorized_finalization, transition_execution
-	from dinext_common.workflow_approval.scenarios.service import get_context
 
 	old = doc.get_doc_before_save()
-	company = old.company if old else doc.company
-	if old and company != doc.company:
-		configured = profiles()
-		if profile_for(company, configured) or profile_for(doc.company, configured):
+	execution = transition_execution(doc)
+	previous = workflow_for(old) if old else None
+	if execution:
+		workflow = frappe.get_cached_doc("Workflow", execution.workflow)
+		if not supports_planning(workflow):
+			return
+	else:
+		workflow = workflow_for(doc)
+		if not old and not workflow and doc.status != "Open":
+			# Reject an attempt to skip the open draft on a new managed application.
+			sample = frappe._dict(doc.as_dict(), status="Open", docstatus=0)
+			if selects_planning(sample):
+				raise frappe.PermissionError
+		if not workflow and not previous:
+			if old and old.status != "Open" and has_planning_history(old):
+				raise frappe.PermissionError
+			return
+		if previous and (doc.company != old.company or doc.employee != old.employee):
 			frappe.throw(_("The employee or company cannot change after saving."))
-	config = policy(company)
-	if not config or (old and old.status != "Open" and doc.status != "Open" and not old.get(config.field)):
-		return
+		if not workflow:
+			frappe.throw(_("Check the leave planning workflow and its selection order."))
+
+	company = old.company if old else doc.company
 	staff = frappe.db.get_value(
 		"Employee", doc.employee,
-		["user_id", "company", "leave_approver", "status", "employee_number", "designation", "department"], as_dict=True,
+		["user_id", "company", APPROVER_FIELD, "status", "employee_number", "designation", "department"],
+		as_dict=True,
 	)
 	if not staff or staff.status != "Active" or doc.company != staff.company or company != doc.company:
 		frappe.throw(_("Select an active employee in this company."))
@@ -104,28 +147,28 @@ def validate(doc, method=None):
 		not old or old.leave_approver != doc.leave_approver
 	):
 		frappe.throw(_("The leave approver must match the employee record."))
-	transition = is_authorized_finalization(doc)
-	if transition:
-		# HRMS status has permlevel 1. Frappe restores its old value before validation
-		# for employees, including during a legitimate withdrawal. Only replay the
-		# target state's configured update in the exact authorized Workflow vote.
-		execution = transition_execution(doc)
-		if execution and execution.workflow == config.workflow:
-			status = config.status_updates.get(doc.get(config.field))
-			if status:
-				doc.status = status
+
+	state = state_row(workflow, doc.get(workflow.workflow_state_field))
+	if execution and is_authorized_finalization(doc):
+		# Frappe can restore the protected HRMS status before document validation.
+		# Replay only the state update of the exact authorized transition.
+		if state and state.update_field == "status":
+			doc.status = state.update_value
+		if cint(doc.docstatus) == 1 and (doc.status != "Approved" or staff.user_id == frappe.session.user):
+			raise frappe.PermissionError
 	else:
 		if doc.status != "Open" or cint(doc.docstatus) or staff.user_id != frappe.session.user:
 			raise frappe.PermissionError
-		if old and (old.status != "Open" or old.get(config.field) not in config.editable):
-			frappe.throw(_("Use the workflow to revise leave dates."))
-		if get_context(doc)["workflow"] != config.workflow:
-			frappe.throw(_("Check the leave planning workflow and its selection order."))
-	if transition and cint(doc.docstatus) and (doc.status != "Approved" or staff.user_id == frappe.session.user):
-		raise frappe.PermissionError
-	# A new draft has no approver task. HRMS sends an unconditional PWA alert on insert if set.
-	needs_approver = doc.get(config.field) in config.decisions or cint(doc.docstatus)
-	doc.leave_approver = staff.leave_approver if needs_approver else None
+		edit_workflow = previous or workflow
+		previous_state = old.get(edit_workflow.workflow_state_field) if old else None
+		edit_state = state_row(edit_workflow, previous_state) if previous_state else edit_workflow.states[0]
+		if (old and old.status != "Open") or not edit_state or edit_state.allow_edit not in frappe.get_roles():
+			frappe.throw(_("Use the workflow to revise leave dates."), frappe.PermissionError)
+
+	# HRMS sends an unconditional PWA alert on insert when an approver is set.
+	doc.leave_approver = staff.leave_approver if cint(doc.docstatus) or (
+		state and needs_approver(workflow, state.state)
+	) else None
 	doc.department = staff.department
 	doc.follow_via_email = 0
 	for key, value in (("custom_staff_number", staff.employee_number), ("custom_staff_position", staff.designation)):
@@ -141,25 +184,19 @@ def active_approver(employee):
 
 
 def refresh_approver(doc, method=None):
-	"""Reconcile outstanding manager decisions when HR changes the assigned approver."""
-	if not doc.get_doc_before_save() or not doc.has_value_changed("leave_approver"):
-		return
-	config = policy(doc.company)
-	if not config or not config.decisions:
+	"""Reconcile outstanding decisions when HR changes the assigned approver."""
+	if not doc.get_doc_before_save() or not doc.has_value_changed(APPROVER_FIELD) or not is_engine_enabled():
 		return
 	from dinext_common.workflow_approval.engine import reconcile_source
-	from dinext_common.workflow_approval.lifecycle import is_engine_enabled
 
-	if not is_engine_enabled():
-		return
 	approver = active_approver(doc)
-	filters = {
-		"employee": doc.name, "company": doc.company, "status": "Open", "docstatus": 0,
-		config.field: ["in", config.decisions],
-	}
+	filters = {"employee": doc.name, "company": doc.company, "status": "Open", "docstatus": 0}
 	for name in frappe.get_all(DOCTYPE, filters=filters, pluck="name", order_by="name"):
 		request = frappe.get_doc(DOCTYPE, name, for_update=True)
-		if request.docstatus or request.status != "Open" or request.get(config.field) not in config.decisions:
+		if request.docstatus or request.status != "Open":
+			continue
+		workflow = workflow_for(request)
+		if not workflow or not needs_approver(workflow, request.get(workflow.workflow_state_field)):
 			continue
 		if request.leave_approver != approver:
 			assign_approver(request, approver)
@@ -172,71 +209,47 @@ def assign_approver(request, approver):
 	from hrms.hr.utils import share_doc_with_approver
 
 	previous = request.leave_approver
-	request.db_set("leave_approver", approver)
+	request.db_set(APPROVER_FIELD, approver)
+	if previous and previous != approver:
+		remove_share(DOCTYPE, request.name, previous, flags={"ignore_permissions": True})
 	if approver:
 		share_doc_with_approver(request, approver)
-	elif previous:
-		remove_share(DOCTYPE, request.name, previous)
-
-
-def reconcile_pending():
-	"""Offer the newly eligible decision even when nobody has edited the saved plan."""
-	from dinext_common.workflow_approval.lifecycle import is_engine_enabled
-
-	if not is_engine_enabled():
-		return
-	configured = profiles()
-	for company, profile in configured.items():
-		excluded = [key for key in configured if key] if company == SITE else []
-		reconcile_company(company, _policy(profile), exclude=excluded)
 
 
 def refresh_notice_period(doc, method=None):
-	"""An edited threshold can restore actions that were absent when a task was created."""
-	if doc.document_type != DOCTYPE or not (previous := doc.get_doc_before_save()):
+	"""Reconcile date-sensitive transitions after a native reminder interval changes."""
+	if (
+		doc.document_type == DOCTYPE and doc.event in ("Days Before", "Days After")
+		and doc.get_doc_before_save() and doc.has_value_changed("days_in_advance")
+		and is_engine_enabled()
+	):
+		frappe.enqueue(reconcile_pending, enqueue_after_commit=True)
+
+
+def reconcile_pending(*, company=None):
+	"""Let Dinext recheck configured conditions even when no one saves the request."""
+	from dinext_common.workflow_approval.engine import NoEligibleApproversError, reconcile_source
+	from dinext_common.workflow_approval.scenarios.read import load_documents
+
+	if not service.supports_doctype(DOCTYPE) or not any(map(supports_planning, service.workflow_records(DOCTYPE))):
 		return
-	first, last = sorted((cint(previous.days_in_advance), cint(doc.days_in_advance)))
-	if first == last:
-		return
-	from dinext_common.workflow_approval.lifecycle import is_engine_enabled
-
-	if not is_engine_enabled():
-		return
-	configured = profiles()
-	today = getdate()
-	for company, profile in configured.items():
-		if profile["reminder"] != doc.name:
-			continue
-		config = _policy(profile)
-		states = config.editable + ([config.pending] if config.pending else [])
-		exclude = [key for key in configured if key] if company == SITE else []
-		_reconcile_window(company, config, states, [
-			"between", [add_days(today, first), add_days(today, last - 1)],
-		], exclude)
-
-
-def reconcile_company(company, config, *, exclude=()):
-	if not config.pending:
-		return
-	days = cint(frappe.db.get_value("Notification", config.reminder, "days_in_advance"))
-	if days > 0:
-		_reconcile_window(company, config, [config.pending], ["<", add_days(getdate(), days)], exclude)
-
-
-def _reconcile_window(company, config, states, window, exclude):
-	from dinext_common.workflow_approval.engine import reconcile_source
-
-	if not states:
-		return
-	filters = {
-		"docstatus": 0, "status": "Open", config.field: ["in", states],
-		"from_date": window,
-	}
-	if company != SITE:
+	filters = {"docstatus": 0, "status": "Open"}
+	if company:
 		filters["company"] = company
-	elif exclude:
-		filters["company"] = ["not in", exclude]
-	for name in frappe.get_all(DOCTYPE, filters=filters, pluck="name", order_by="name"):
-		doc = frappe.get_doc(DOCTYPE, name, for_update=True)
-		if doc.get(config.field) in states and doc.status == "Open" and not doc.docstatus:
-			reconcile_source(doc, apply_automatic=False)
+	while names := frappe.get_all(DOCTYPE, filters=filters, pluck="name", order_by="name", limit_page_length=200):
+		documents = load_documents(DOCTYPE, names)
+		_, contexts = service.read_contexts(DOCTYPE, documents)
+		for name, context in contexts.items():
+			workflow = context["workflow"]
+			if not supports_planning(workflow):
+				continue
+			state = context["context"]["state"]
+			if not state or not any(row.state == state and row.condition for row in workflow.transitions):
+				continue
+			frappe.db.savepoint("reconcile_leave_request")
+			try:
+				reconcile_source(documents[name], apply_automatic=False, preserve_stored_state=True)
+			except NoEligibleApproversError as exc:
+				frappe.db.rollback(save_point="reconcile_leave_request")
+				frappe.logger().warning("%s", exc)
+		filters = {**filters, "name": [">", names[-1]]}

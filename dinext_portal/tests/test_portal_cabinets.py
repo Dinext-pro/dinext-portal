@@ -41,9 +41,13 @@ class TestPortalCabinets(FrappeTestCase):
 					permission.side_effect = (
 						lambda dt, *_args, allowed=readable, **_kwargs: dt == "Leave Application" or allowed
 					)
-					link = widgets.team_leave(TEAM, {"year": 2027, "calendar_view": name})["schedule_link"]
+					link = widgets.team_leave(TEAM, {
+						"year": 2027, "calendar_view": name, "leave_states": ["Approved"],
+					})["schedule_link"]
 					self.assertEqual(link["parts"], ["List", "Leave Application", "Calendar", expected])
-					self.assertEqual(link["filters"], {"employee": ["in", ["EMP-REPORT"]]})
+					self.assertEqual(link["filters"], {
+						"employee": ["in", ["EMP-REPORT"]], "status": ["in", ["Approved"]],
+					})
 
 			permission.side_effect = None
 			permission.return_value = False
@@ -171,7 +175,7 @@ class TestPortalCabinets(FrappeTestCase):
 	def test_leave_timeline_deduplicates_linked_plans_and_groups_by_employee(self):
 		employee = frappe._dict(employee_name="Елена Морозова")
 		common = frappe._dict(employee="E-001", from_date=date(2026, 12, 1), to_date=date(2026, 12, 7))
-		approved = frappe._dict(common, name="Leave-01")
+		approved = frappe._dict(common, name="Leave-01", docstatus=1)
 		mirror = frappe._dict(common, name="Plan-01", source_leave="Leave-01")
 		planned = frappe._dict(
 			common, name="Plan-02", from_date=date(2026, 12, 13), to_date=date(2026, 12, 17)

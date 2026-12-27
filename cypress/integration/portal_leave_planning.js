@@ -161,6 +161,64 @@ describe("Leave decisions through Dinext Workflow", () => {
 			}
 			cy.then(() => { root.dataset.theme = previous; });
 		});
+		cy.intercept("GET", "**/api/method/hrms.hr.doctype.leave_application.leave_application.get_events*").as("plannedCalendar");
+		cy.contains('[data-portal-widget="team-leave"] button', "Planned Leave Calendar").click();
+		cy.wait("@plannedCalendar").then(({ request, response }) => {
+			expect(response.statusCode).to.eq(200);
+			expect(JSON.parse(request.query.portal_leave_states)).to.include.members([
+				"Approved", "Leave Plan Agreed", "Leave Pending Approval",
+			]);
+		});
+
+	});
+
+	it("Uses the team widget's saved status selection in the native calendar", () => {
+		login("lead");
+		const group = "#page-Workspaces .inner-group-button:has(.dx-dashboard-menu)";
+		cy.get(group + " button").click({ scrollBehavior: "center" });
+		cy.contains(group + " .dropdown-menu.show .dropdown-item", "Customize for Me").click();
+		const edit = '[data-widget-id="team-leave"] .dx-controls [aria-label="Edit"]';
+		cy.get(edit).then(([$button]) => $button.scrollIntoView({ block: "center" }));
+		cy.get(edit).click({ scrollBehavior: false });
+		cy.window().its("cur_dialog").then((dialog) => dialog.set_value(
+			"provider_leave_states", ["Leave Plan Agreed"],
+		));
+		cy.contains(".modal.show .modal-footer .btn-primary", "Apply").click({ scrollBehavior: "center" });
+		cy.contains(".dx-toolbar button", "Save").click({ scrollBehavior: "center" });
+		cy.get(".dx-toolbar").should("not.exist");
+
+		cy.intercept("GET", "**/api/method/hrms.hr.doctype.leave_application.leave_application.get_events*").as("filteredCalendar");
+		cy.contains('[data-portal-widget="team-leave"] button', "Planned Leave Calendar").click();
+		cy.location("pathname").should("eq", "/app/leave-application/view/calendar/default");
+		cy.wait("@filteredCalendar").then(({ request, response }) => {
+			expect(response.statusCode).to.eq(200);
+			const filters = JSON.parse(request.query.filters);
+			const state = filters.find((row) => row[1] === "custom_leave_stage");
+			expect(state[3]).to.deep.eq(["Leave Plan Agreed"]);
+		});
+		login("employee");
+		cy.call("dinext_common.dinext_dashboard.api.get_dashboard", { workspace: "My Cabinet" })
+			.its("body.message.widgets").then((rows) => {
+				const balance = rows.find((row) => row.id === "cabinet-balance");
+				expect(JSON.parse(balance.options).leave_states).to.include("Leave Pending Approval");
+			});
+	});
+
+	it("Keeps an agreed plan read-only until the employee revises it", () => {
+		login("employee");
+		draft(22);
+		vote(request);
+		login("lead");
+		vote("Approve Leave Plan");
+		login("employee");
+		cy.then(() => cy.call("frappe.client.set_value", {
+			doctype: source, name, fieldname: { from_date: date(20), to_date: date(20) },
+		}, { failOnStatusCode: false })).its("status").should("be.gte", 400);
+		employeeFormAction("Revise Leave Dates");
+		cy.then(() => cy.call("frappe.client.set_value", {
+			doctype: source, name, fieldname: { from_date: date(20), to_date: date(20) },
+		})).its("body.message.from_date").should("eq", date(20));
+		vote("Withdraw Leave Request");
 	});
 
 	it("Pending plan crosses the threshold", () => {
