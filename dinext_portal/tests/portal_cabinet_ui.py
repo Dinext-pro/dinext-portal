@@ -274,11 +274,23 @@ def seed(portal_records=False, planning=False):
 			**(staff_records.settings() or {}), "enabled": True,
 		}))
 	if planning:
+		from unittest.mock import patch
+
+		from dinext_common.dinext_dashboard import layouts
 		from dinext_portal.portal import leave_setup
+		from dinext_portal.portal.cabinets import absences
 
 		frappe.db.set_value("Employee", own, "leave_approver", lead_user)
 		frappe.db.set_value("Leave Type", leave_type, {"is_lwp": 1, "include_holiday": 1})
-		leave_setup.configure(company, [leave_type])
+		# Keep the fixture's filters in its own layouts on an existing site.
+		with patch.object(absences, "save_default_states"):
+			leave_setup.configure(company, [leave_type])
+		for workspace, widget, _kind, defaults in absences.DEFAULT_WIDGETS:
+			options = {**defaults, "leave_states": [
+				"Approved", leave_setup.AGREED, leave_setup.FINAL, leave_setup.POSTED,
+			]}
+			user = employee_user if workspace == CABINET else lead_user
+			layouts.write(workspace, user, {widget: {"options": frappe.as_json(options)}})
 	frappe.db.commit()
 	for doctype in READABLE:
 		if frappe.db.exists("DocType", doctype):
@@ -301,25 +313,21 @@ def seed(portal_records=False, planning=False):
 
 
 def _cleanup_planning(key):
-	from dinext_portal.portal import leave
+	from dinext_portal.portal import leave, leave_setup
 	from dinext_common.tests.ui_test_helpers import _delete_tasks_for
 
 	company = f"Северная Линия {key} Компания"
-	profiles = leave.profiles(for_update=True)
-	config = profiles.pop(company, None)
-	if not config:
+	workflow, notice = leave_setup.template_names(company)
+	if not frappe.db.exists("Workflow", workflow):
 		return
-	# A scoped fixture on a provisioned site temporarily excludes its company
-	# from the site notification. Keep all other conditions intact.
-	if default := profiles.get(leave.SITE):
-		from dinext_portal.portal.leave_setup import company_exclusion
-
-		rule = frappe.get_doc("Notification", default["reminder"], for_update=True)
-		prefix = company_exclusion(company) + "("
+	# Remove the scoped fixture from the standard site's reminder condition.
+	_, default_notice = leave_setup.template_names(None)
+	if frappe.db.exists("Notification", default_notice):
+		rule = frappe.get_doc("Notification", default_notice, for_update=True)
+		prefix = leave_setup.company_exclusion(company) + "("
 		if rule.condition and rule.condition.startswith(prefix) and rule.condition.endswith(")"):
 			rule.condition = rule.condition[len(prefix):-1]
 			rule.save()
-	frappe.db.set_global(leave.CONFIG, frappe.as_json(profiles))
 	names = frappe.get_all(leave.DOCTYPE, filters={"company": company}, pluck="name")
 	if names:
 		_delete_tasks_for(leave.DOCTYPE, names)
@@ -332,8 +340,8 @@ def _cleanup_planning(key):
 			"reference_document_type": leave.DOCTYPE, "reference_document_name": ["in", names],
 		})
 		frappe.db.delete(leave.DOCTYPE, {"company": company})
-	frappe.delete_doc("Notification", config["reminder"], force=True)
-	frappe.delete_doc("Workflow", config["workflow"], force=True)
+	frappe.delete_doc("Notification", notice, force=True)
+	frappe.delete_doc("Workflow", workflow, force=True)
 
 
 def advance_notice(key):
@@ -341,15 +349,14 @@ def advance_notice(key):
 	guard()
 	if not isinstance(key, str) or not re.fullmatch(r"[a-z0-9]{9}", key):
 		raise frappe.PermissionError
-	from dinext_portal.portal import leave
+	from dinext_portal.portal import leave, leave_setup
 
 	company = f"Северная Линия {key} Компания"
-	config = leave.policy(company)
-	notice = frappe.get_doc("Notification", config.reminder)
+	notice = frappe.get_doc("Notification", leave_setup.template_names(company)[1])
 	notice.days_in_advance = 15
 	notice.save()
-	leave.reconcile_company(company, config)
-	leave.reconcile_company(company, config)
+	leave.reconcile_pending(company=company)
+	leave.reconcile_pending(company=company)
 	frappe.db.commit()
 	return True
 

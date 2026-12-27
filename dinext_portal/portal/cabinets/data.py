@@ -126,7 +126,7 @@ def plan_type(name=None):
 
 def leave_rows(members, first, last, configured_plan=None, *, settings=None):
 	from dinext_common.boot import workflow_state_styles
-	from dinext_portal.portal import staff_records
+	from dinext_portal.portal import leave, staff_records
 	from dinext_portal.portal.cabinets import absences
 
 	clauses = {
@@ -135,35 +135,37 @@ def leave_rows(members, first, last, configured_plan=None, *, settings=None):
 		"to_date": [">=", first],
 	}
 	fields = ["name", "employee", "from_date", "to_date"]
-	config = settings.config if settings else None
-	filters = settings.filters if settings else {"status": "Approved", "docstatus": 1}
-	applications = read("Leave Application", absences.application_fields(config), {**clauses, **filters})
+	if settings:
+		applications = absences.applications(settings, clauses)
+	else:
+		applications = read(leave.DOCTYPE, absences.APPLICATION_FIELDS, {
+			**clauses, "status": "Approved", "docstatus": 1,
+		})
+		absences.decorate(applications)
 	leave_ids = {row.name for row in applications}
 	periods = {employee: [] for employee in members}
-	# Read the current styles in one batch, including changes made since Desk boot.
-	styles = workflow_state_styles() if config and applications else {}
+	styles = workflow_state_styles() if any(row.get("workflow_state") for row in applications) else {}
 	for row in applications:
-		kind = "approved" if not row.status or row.status == "Approved" else "planned"
-		if config and kind == "planned" and row.get(config.field) in config.decisions:
-			kind = "pending"
-		item = period(row, kind, "Leave Application")
-		if row.status:
-			item["stage"] = absences.stage(row, config)
-		if config and (state := row.get(config.field)):
-			item["workflow_state"] = state
-			item["workflow_style"] = styles.get(state)
+		kind = "approved" if row.status == "Approved" else ("pending" if row.awaiting_approver else "planned")
+		item = period(row, kind, leave.DOCTYPE)
+		item["stage"] = row.stage
+		if row.workflow_state:
+			item["workflow_state"] = row.workflow_state
+			item["workflow_style"] = styles.get(row.workflow_state)
 		periods[row.employee].append(item)
-	native = [] if config else staff_records.leave_periods(members, first, last, configured=configured_plan)
+	native = staff_records.leave_periods(members, first, last, configured=configured_plan)
 	if native is not None:
 		for row in native:
 			if row.source_leave not in leave_ids:
 				periods[row.employee].append(period(row, "approved" if row.docstatus == 1 else "planned"))
 	elif meta := plan_type(configured_plan):
 		source = meta.get_field("source_leave")
-		link = bool(source and source.fieldtype == "Link" and source.options == "Leave Application")
+		link = bool(source and source.fieldtype == "Link" and source.options == leave.DOCTYPE)
 		plan_fields = [*fields, "source_leave"] if link else fields
 		for row in read(meta.name, plan_fields, {**clauses, "docstatus": ["<", 2]}):
-			if row.get("source_leave") not in leave_ids:
+			if row.get("source_leave") not in leave_ids and not leave.selects_planning({
+				**row, "company": settings.filters.get("company") if settings else None,
+			}):
 				periods[row.employee].append(period(row, "planned", meta.name))
 	photos = employee_photos(tuple(sorted(key for key, rows in periods.items() if rows)))
 	return [

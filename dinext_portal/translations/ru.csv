@@ -614,7 +614,6 @@ Select valid absence types and statuses.,Проверьте виды отсут�
 Leave Balances,Остатки отпусков
 Absence Types,Виды отсутствий
 Leave Application Statuses,Отображаемые статусы заявок
-"Leave blank to show agreed plans, submitted requests and approved leave.","Оставьте поле пустым, чтобы видеть согласованные планы, поданные внеплановые заявки и проведённые отпуска."
 Awaiting Approval,Ожидает согласования
 Leave Stage,Этап согласования отпуска
 Employee Leave Balance Summary,Сводный отчёт об остатках отпусков сотрудников
@@ -629,3 +628,7 @@ Confirm Leave,Подтверждение отпуска
 Update Dinext Common before installing Dinext Portal.,Перед установкой Dinext Portal обновите Dinext Common.
 The Dinext Portal module belongs to another application.,Модуль Dinext Portal принадлежит другому приложению.
 Resolve duplicate registrations for {0} before installing Dinext Portal.,Перед установкой Dinext Portal устраните повторную регистрацию метода {0}.
+Leave blank to use the shared widget settings.,"Оставьте поле пустым, чтобы использовать общие настройки виджета."
+The workflow name is already in use.,Это имя процесса уже используется.
+Select the Leave Applicant source in workflow {0} before migrating leave planning.,Перед переносом настроек выберите источник «Заявитель» в процессе {0}.
+Restore the leave reminder for workflow {0} before migrating leave planning.,Перед переносом настроек восстановите напоминание об отпуске для процесса {0}.

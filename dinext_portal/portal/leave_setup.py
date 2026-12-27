@@ -2,9 +2,11 @@
 
 import frappe
 from frappe import _
+from frappe.permissions import ADMIN_ROLE
 from frappe.utils import cint
 
 from dinext_portal.portal import leave
+from dinext_portal.portal.cabinets import absences
 from dinext_common.workflow_approval.lifecycle import is_engine_enabled
 
 # These are initial Desk labels. Runtime permissions come from Workflow, not translated labels.
@@ -38,12 +40,12 @@ def _state(name, role, status=None, *, optional=False):
 def _states(employee_role, approver_role):
 	return [
 		_state(DRAFT, employee_role),
-		_state(PENDING, approver_role),
-		_state(AGREED, employee_role),
+		_state(PENDING, ADMIN_ROLE),
+		_state(AGREED, ADMIN_ROLE),
 		_state(REVISION, employee_role, optional=True),
-		_state(FINAL, approver_role),
+		_state(FINAL, ADMIN_ROLE),
 		_state(POSTED, approver_role, "Approved"),
-		_state(WITHDRAWN, employee_role, "Cancelled", optional=True),
+		_state(WITHDRAWN, ADMIN_ROLE, "Cancelled", optional=True),
 	]
 
 
@@ -61,7 +63,7 @@ def _transitions(planned_types, reminder, employee_role, approver_role):
 				"frappe.session.user == doc.leave_approver and "
 				"doc.leave_approver == frappe.db.get_value('Employee', doc.employee, 'leave_approver')"
 			)
-			source = dict(custom_approver_source="User Field", custom_approver_field="leave_approver")
+			source = dict(custom_approver_source="User Field", custom_approver_field=leave.APPROVER_FIELD)
 		else:
 			condition = "doc.owner == frappe.session.user"
 			source = dict(custom_approver_source="Registered Source", custom_approver_provider=leave.APPLICANT)
@@ -89,6 +91,34 @@ def _transitions(planned_types, reminder, employee_role, approver_role):
 		yield transition(state, "Withdraw Leave Request", WITHDRAWN)
 
 
+def template_names(company):
+	suffix = f" - {company}" if company else ""
+	return f"Leave Planning{suffix}", f"Confirm Leave{suffix}"
+
+
+def activation_condition(company):
+	scope = f"doc.company == {company!r} and " if company else ""
+	return scope + "doc.status == 'Open'"
+
+
+def exclude_from_template_reminder(company, order):
+	site_workflow, reminder = template_names(None)
+	fallback_order = frappe.db.get_value("Workflow", {"name": site_workflow, "is_active": 1},
+		"custom_selection_order")
+	if fallback_order is None:
+		return
+	if cint(order) >= fallback_order:
+		frappe.throw(_("Choose a selection order before the site leave workflow."))
+	if frappe.db.exists(leave.DOCTYPE, {"company": company, "status": "Open", "docstatus": 0}):
+		frappe.throw(_("Complete open leave requests before changing their workflow."))
+	if frappe.db.exists("Notification", reminder):
+		rule = frappe.get_doc("Notification", reminder, for_update=True)
+		prefix = company_exclusion(company)
+		if not (rule.condition or "").startswith(prefix):
+			rule.condition = f"{prefix}({rule.condition or 'True'})"
+			rule.save()
+
+
 def company_exclusion(company):
 	"""The notification evaluator has no Workflow selector."""
 	return f"doc.company != {company!r} and "
@@ -96,7 +126,7 @@ def company_exclusion(company):
 
 def configure_site(planned_types, **options):
 	"""Install the fallback for open applications in all companies, including future ones."""
-	return _configure(leave.SITE, planned_types, **options)
+	return _configure(None, planned_types, **options)
 
 
 def configure(company, planned_types, **options):
@@ -114,15 +144,21 @@ def _configure(
 	frappe.only_for("System Manager")
 	if not is_engine_enabled() or "hrms" not in frappe.get_installed_apps():
 		frappe.throw(_("Enable Dinext Workflow and HRMS before configuring leave planning."))
-	profiles = leave.profiles(for_update=True)
-	if company in profiles:
-		return profiles[company]["workflow"]
+	name, reminder = template_names(company)
+	activation = activation_condition(company)
+	existing_workflow = frappe.db.get_value(
+		"Workflow", {"name": name, "document_type": leave.DOCTYPE}, "name",
+	)
+	if existing_workflow:
+		if not leave.supports_planning(frappe.get_doc("Workflow", existing_workflow)):
+			frappe.throw(_("The workflow name is already in use."))
+		return existing_workflow
 	types = frappe.parse_json(planned_types) if isinstance(planned_types, str) else planned_types
 	if not isinstance(types, list) or not types or not all(
 		isinstance(item, str) and frappe.db.exists("Leave Type", item) for item in types
 	):
 		frappe.throw(_("Select valid leave types."))
-	site = company == leave.SITE
+	site = not company
 	if (not site and not frappe.db.exists("Company", company)) or cint(notice_days) <= 0:
 		frappe.throw(_("Select a company and a positive notice period."))
 	if not all(frappe.db.exists("Role", role) for role in (employee_role, approver_role)):
@@ -140,24 +176,18 @@ def _configure(
 		order = max(map(cint, existing), default=0) + 100 if site else next(
 			i for i in range(1, len(existing) + 2) if i not in existing
 		)
-	name = "Leave Planning" if site else f"Leave Planning - {company}"
-	reminder = "Confirm Leave" if site else f"Confirm Leave - {company}"
-	scope = "" if site else f"doc.company == {company!r} and "
-	activation = f"{scope}doc.status == 'Open'"
-	notice = f"{scope}doc.{state_field} == {AGREED!r} and doc.status == 'Open'"
-	if site and profiles:
-		notice = f"doc.company not in {sorted(profiles)!r} and {notice}"
-	if not site and leave.SITE in profiles:
-		default = profiles[leave.SITE]
-		if cint(order) >= frappe.db.get_value("Workflow", default["workflow"], "custom_selection_order"):
-			frappe.throw(_("Choose a selection order before the site leave workflow."))
-		if frappe.db.exists(leave.DOCTYPE, {
-			"company": company, "status": "Open", "docstatus": 0,
-		}):
-			frappe.throw(_("Complete open leave requests before changing their workflow."))
-		rule = frappe.get_doc("Notification", default["reminder"], for_update=True)
-		rule.condition = f"{company_exclusion(company)}({rule.condition or 'True'})"
-		rule.save()
+	notice = f"doc.{state_field} == {AGREED!r} and {activation}"
+	if company:
+		exclude_from_template_reminder(company, order)
+	else:
+		companies = [
+			name for name in frappe.get_all("Company", pluck="name")
+			if frappe.db.exists("Workflow", {
+				"name": template_names(name)[0], "document_type": leave.DOCTYPE, "is_active": 1,
+			})
+		]
+		if companies:
+			notice = f"doc.company not in {sorted(companies)!r} and {notice}"
 	states = _states(employee_role, approver_role)
 	transitions = list(_transitions(types, reminder, employee_role, approver_role))
 	for dt, field, names in (
@@ -182,18 +212,9 @@ def _configure(
 	)).insert()
 	if notification.name != reminder:
 		frappe.throw(_("The leave reminder name must be unique."))
-	# Store child identities so editing the workflow labels does not change the portal policy.
-	rows = {row.state: row.name for row in workflow.states}
-	profiles[company] = dict(
-		workflow=workflow.name, reminder=reminder,
-		visible=[rows[k] for k in (AGREED, FINAL, POSTED)],
-		editable=[rows[k] for k in (DRAFT, REVISION)],
-		decisions=[rows[k] for k in (PENDING, FINAL)],
-		pending=rows[PENDING], final=rows[FINAL],
-	)
-	frappe.db.set_global(leave.CONFIG, frappe.as_json(profiles))
+	absences.save_default_states([AGREED, FINAL, POSTED])
 	frappe.clear_cache(doctype=leave.DOCTYPE)
 	from dinext_portal.portal.leave_upgrade import enroll_open
 
-	enroll_open(company, profiles)
+	enroll_open(company, workflow, FINAL)
 	return workflow.name

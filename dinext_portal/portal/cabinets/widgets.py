@@ -10,6 +10,7 @@ from frappe.utils import cint, getdate, now_datetime
 from dinext_common.dinext_dashboard.providers.access import HubAccess
 from dinext_common.record_access import selection
 from dinext_portal.portal.cabinets import absences, data
+from dinext_portal.portal.cabinets.registry import CABINET, TEAM
 
 
 def actor():
@@ -121,7 +122,7 @@ def leave_actions(employee, people, options, settings, as_of=None):
 	return {
 		"schedule_link": calendar_link(
 			"Planned Leave Calendar", "Leave Application", options.get("calendar_view"),
-			{**settings.filters, "employee": people}, fallback_view="default",
+			absences.calendar_filters(settings, people), fallback_view="default",
 		) if people else None,
 		"balance_link": report,
 	}
@@ -139,13 +140,11 @@ def leave_balance(workspace, options):
 	today = getdate()
 	as_of = min(max(today, date(year, 1, 1)), date(year, 12, 31))
 	allocations = get_leave_details(employee.name, as_of)["leave_allocation"]
-	settings = absences.settings(employee.company, options)
+	settings = absences.settings(employee.company, options, widget=(CABINET, "cabinet-balance"))
 	leave = (
-		data.read(
-			"Leave Application",
-			absences.application_fields(settings.config),
+		absences.applications(
+			settings,
 			{
-				**settings.filters,
 				"employee": employee.name,
 				"from_date": ["between", [max(today, date(year, 1, 1)), date(year, 12, 31)]],
 			},
@@ -154,8 +153,6 @@ def leave_balance(workspace, options):
 		)
 		if year >= today.year else []
 	)
-	if leave:
-		leave[0]["stage"] = absences.stage(leave[0], settings.config)
 	return {
 		"year": year,
 		"workspace": workspace,
@@ -290,8 +287,8 @@ def team_leave(workspace, options):
 		return {"unavailable": "profile"}
 	mode, first, last = data.timeline_window(options)
 	members = team(employee)
-	settings = absences.settings(employee.company, options)
-	plan_source = None if settings.config else options.get("plan_source")
+	settings = absences.settings(employee.company, options, widget=(TEAM, "team-leave"))
+	plan_source = options.get("plan_source")
 	event_calendar = plan_source == "Event" and staff_records.enabled()
 	return {
 		"workspace": workspace,

@@ -46,7 +46,7 @@ def _move_method(doctype, field, suffix, scope=None, values=None):
 
 def after_install():
 	"""Frappe's installer skips patches for a new app, even on an existing site."""
-	from dinext_portal.portal import legacy_module, publication_catalog, welcome_article
+	from dinext_portal.portal import leave_native_settings, legacy_module, publication_catalog, welcome_article
 
 	if frappe.flags.get("dinext_adopting_portal"):
 		frappe.db.set_value("Module Def", MODULE, "app_name", APP, update_modified=False)
@@ -56,6 +56,7 @@ def after_install():
 			if not frappe.db.exists("Patch Log", {"patch": LEGACY + patch, "skipped": 0}):
 				frappe.get_attr(CURRENT + patch + ".execute")()
 				frappe.get_doc({"doctype": "Patch Log", "patch": LEGACY + patch}).insert(ignore_permissions=True)
+		leave_native_settings.execute()
 	else:
 		publication_catalog.install()
 		welcome_article.install()

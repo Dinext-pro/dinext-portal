@@ -123,12 +123,7 @@ def allowed(kind, action, *, doc=None, values=None, user=None, config=None, shar
 		return False
 	data = values if values is not None else (data_of(doc) if doc is not None else {})
 	if kind == "leave" and action in ("write", "create", "submit", "cancel", "delete"):
-		profiles = leave.profiles()
-		if profiles and (
-			leave.profile_for(data.get("company"), profiles)
-			or (doc and leave.profile_for(data_of(doc).get("company"), profiles))
-			or leave.profile_for(frappe.db.get_value("Employee", data.get("employee"), "company"), profiles)
-		):
+		if _managed_leave_period(data, config) or (doc and _managed_leave_period(data_of(doc), config)):
 			return False
 	if user == "Administrator":
 		return True
@@ -560,6 +555,16 @@ def upload_attachment(kind: str, name: str):
 	return visible_data(kind, doc, include_actions=True)
 
 
+def _managed_leave_period(values, config):
+	employee = values.get("employee")
+	company = frappe.db.get_value("Employee", employee, "company") if employee else None
+	return any(leave.selects_planning({
+		"employee": employee, "company": scope,
+		"leave_type": (config.get("leave_policy") or {}).get("leave_type"),
+		"from_date": values.get("from_date"), "to_date": values.get("to_date"),
+	}) for scope in {company, values.get("company")} if scope)
+
+
 def leave_periods(employees, first, last, *, configured=None):
 	if not enabled() or configured not in (None, "", "Event"):
 		return None
@@ -569,7 +574,8 @@ def leave_periods(employees, first, last, *, configured=None):
 		values = data_of(target)
 		if (values.get("employee") in employees and cint(values.get("docstatus")) != 2
 				and getdate(values["from_date"]) <= last and getdate(values["to_date"]) >= first
-				and allowed("leave", "read", doc=target, config=config)):
+				and allowed("leave", "read", doc=target, config=config)
+				and not _managed_leave_period(values, config)):
 			rows.append(frappe._dict(values, name=target.name))
 	return rows
 
@@ -607,10 +613,10 @@ def _leave_owner_and_readers(application, person, policy):
 
 
 def sync_leave_application(application, method=None):
-	if leave.profile_for(application.company, leave.profiles()):
-		return
 	config = settings() or {}
 	if not config.get("enabled") or not config.get("leave_sync"):
+		return
+	if leave.workflow_for(application) or leave.selects_planning(application.as_dict()):
 		return
 	kind = "leave"
 	plan_rows = [(row, data_of(row)) for row in records(kind)]
