@@ -24,6 +24,7 @@ def before_install():
 	if owner and (owner.custom or owner.app_name not in ("dinext_common", APP)):
 		frappe.throw(_("The Dinext Portal module belongs to another application."))
 	frappe.flags.dinext_adopting_portal = bool(owner)
+	frappe.flags.dinext_position_portal = not owner or owner.app_name == "dinext_common"
 	if owner:
 		# Frappe names jobs after the last two segments. Renaming methods in place
 		# keeps the original stop flag, execution timestamp and linked job logs.
@@ -60,9 +61,35 @@ def after_install():
 		welcome_article.install()
 
 
+def _position_after_common():
+	"""Keep the original priority of Desk handlers supplied by later applications."""
+	from frappe.core.doctype.installed_applications.installed_applications import update_installed_apps_order
+
+	apps = frappe.get_installed_apps()
+	order = [app for app in apps if app != APP]
+	order.insert(order.index("dinext_common") + 1, APP)
+	if order != apps:
+		update_installed_apps_order(order)
+
+
 def after_sync():
+	if frappe.flags.pop("dinext_position_portal", False):
+		_position_after_common()
 	provision()
 	frappe.flags.pop("dinext_adopting_portal", None)
+
+
+def _move_card_methods():
+	"""A saved Number Card can outlive a standard JSON import with the same timestamp."""
+	for card in frappe.get_all(
+		"Number Card", filters={"type": "Custom", "method": ("like", LEGACY + "%")}, fields=["name", "method"]
+	):
+		if not card.method.startswith(LEGACY):
+			continue
+		target = CURRENT + card.method.removeprefix(LEGACY)
+		if frappe.override_whitelisted_method(card.method) == target:
+			frappe.db.set_value("Number Card", card.name, "method", target, update_modified=False)
+			frappe.clear_document_cache("Number Card", card.name)
 
 
 def provision():
@@ -70,6 +97,7 @@ def provision():
 	from dinext_common.dinext_dashboard.registry import provision as provision_workspaces
 	from dinext_portal.portal import attendance, company_workspace, news_setup
 
+	_move_card_methods()
 	company_workspace.prepare_workspace()
 	news_setup.ensure_defaults()
 	provision_workspaces()
